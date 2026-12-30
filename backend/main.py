@@ -15,7 +15,7 @@ from .registry import Registry,ProviderDef,ModelDef
 from .store import Store, now
 from .providers import Providers
 from .recognition import word_text, transcribe_file
-from .live import RollingLive, ReviewSlots, RATE
+from .live import RollingLive, ReviewSlots, RATE, WINDOW
 from .audio import convert, PROFILES
 log=logging.getLogger('tinyasr')
 store=Store(c.DB);registry=Registry(store);models=Models();providers=Providers(registry);sessions={}; session_gate=threading.RLock()
@@ -24,7 +24,7 @@ async def lifespan(app):
     if len(c.KEY)<24: raise RuntimeError('Set APP_API_KEY (at least 24 characters) in .env or environment')
     c.DATA.mkdir(parents=True,exist_ok=True); store.init(); registry.init(); cat.configure(registry); app.state.review_slots=ReviewSlots(); yield
     models.close()
-app=FastAPI(title='SonicDeck API',version='1.6.0',lifespan=lifespan)
+app=FastAPI(title='SonicDeck API',version='1.6.1',lifespan=lifespan)
 header=APIKeyHeader(name='X-API-Key',auto_error=False)
 def role(key):
     if not isinstance(key,str) or not key or len(key)>512: return None
@@ -302,11 +302,10 @@ async def websocket(ws:WebSocket):
         id=reserve('live',lang);langcheck(lang);modelcheck(lang,model_id)
         pipeline=RollingLive(models,registry,lang,model_id,send,sessions[id],c.DATA,cfg.max_session_seconds,ws.app.state.review_slots,protocol,review)
         await pipeline.init()
-        await send({'type':'ready','language':lang,'protocol':protocol,'review':review,'segment_seconds':20,**pipeline.meta})
+        await send({'type':'ready','language':lang,'protocol':protocol,'review':review,'segment_seconds':WINDOW,**pipeline.meta})
         if not connected:return
         receiver=asyncio.create_task(capture());draft=asyncio.create_task(pipeline.draft())
         workers=[draft]
-        if review:workers.append(asyncio.create_task(pipeline.review_audio()))
         tasks=[receiver,*workers];heartbeat=asyncio.create_task(report_progress())
         # A native decoder failure must stop intake immediately, while accepted PCM
         # is still available for the review reader. Never cancel an in-flight native call.

@@ -16,3 +16,20 @@ for(const rate of [16000,44100,48000]){
  assert.ok(messages.every(b=>b.byteLength<=3200));
  console.log(`${rate} Hz -> 16000 Hz: ${pcm.length} samples, signed PCM, packet and flush checks passed`);
 }
+// Stereo tab audio, spoken signal on the right channel only; a missing input
+// render block must maintain the original timeline rather than skip samples.
+{
+ let C;const messages=[];
+ class AudioWorkletProcessor{constructor(){this.port={postMessage:(data)=>messages.push(data)}}}
+ vm.runInNewContext(code,{AudioWorkletProcessor,sampleRate:16000,registerProcessor:(_,klass)=>C=klass});
+ const processor=new C(),left=new Float32Array(1600),right=new Float32Array(1600).fill(.8);
+ processor.process([[left,right]]);
+ processor.process([[]],[[new Float32Array(128)]]);
+ processor.port.onmessage({data:'flush'});
+ assert.equal(messages.pop(),'flushed');
+ const pcm=messages.flatMap(buffer=>Array.from(new Int16Array(buffer)));
+ assert.equal(pcm.length,1728);
+ assert.ok(pcm.slice(0,1600).every(v=>v===13106));
+ assert.ok(pcm.slice(1600).every(v=>v===0));
+ console.log('Stereo downmix and missing-channel timeline checks passed');
+}

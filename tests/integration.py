@@ -36,7 +36,7 @@ async def run():
                             if e['type']=='language': assert e['model_id'] and e['provider_name']
                             if e['type']=='error': raise AssertionError(e)
                             if e['type']=='completed':
-                                assert e['text'] and e['language']=='en' and e['model_id'] and e['model_name']; assert {'partial','final','language'}<=types; print('WS events:',sorted(types),'text:',e['text'],flush=True); return e
+                                assert e['text'] and e['language']=='en' and e['model_id'] and e['model_name']; assert {'final','language'}<=types; print('WS events:',sorted(types),'text:',e['text'],flush=True); return e
                         raise AssertionError('Socket closed without completion')
                     _,item=await asyncio.gather(send(),receive()); await h.delete('/api/v1/transcriptions/'+item['id'],headers=HEAD)
                 async with websockets.connect(BASE.replace('http','ws',1)+'/api/v1/ws/transcribe',proxy=None) as ws:

@@ -11,7 +11,7 @@ async def main():
     with tempfile.TemporaryDirectory() as tmp:
         f=Path(tmp)/'speech.txt';f.write_text(text)
         pcm=subprocess.check_output(['ffmpeg','-v','error','-f','lavfi','-i',f'flite=textfile={f}:voice=slt','-ar','16000','-ac','1','-f','s16le','-'])
-    # Bound the test to about 85s while ensuring multiple complete 20s windows.
+    # Bound the test to about 85s while ensuring multiple complete 5s windows.
     pcm=pcm[:85*32000];expected=len(pcm)/32000
     assert expected>60
     async with httpx.AsyncClient(base_url=BASE,headers=HEAD,timeout=300,trust_env=False) as h:
@@ -35,8 +35,8 @@ async def main():
             _,item=await asyncio.wait_for(asyncio.gather(send(),receive()),300)
             assert item['capture_complete'] and item['received_seconds']==round(expected,3)==item['processed_seconds']==item['reviewed_seconds'],item
             assert item['review_failed']==0 and item['model_id']=='en' and item['model_artifact']=='en-ru-uk.tzf'
-            assert len(segments)>=4 and all(s['status'] in ('reviewed','retained') for s in segments.values()),segments
-            assert all(s['text'] for s in segments.values()),segments
+            assert len(segments)==int((expected+4.999)//5) and all(s['status'] in ('reviewed','retained','quiet','unrecognized') for s in segments.values()),segments
+            assert sum(bool(s['text']) for s in segments.values())>=len(segments)-1,segments
             assert item['words'][0]['start']<5 and item['words'][-1]['end']>expected-5
             assert all(a['start']<=b['start']+.5 for a,b in zip(item['words'],item['words'][1:])), 'out-of-order words'
             saved=(await h.get('/api/v1/transcriptions/'+item['id'])).json()

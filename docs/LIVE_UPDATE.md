@@ -1,13 +1,14 @@
-# SonicDeck 1.6 long-form live update
+# SonicDeck 1.6.1 continuous playback hotfix
 
-Stop the existing backend and frontend, run the standalone updater from the SonicDeck 1.5 project root, and start ./run.sh. No new pip/npm installation, Rust rebuild or model downloads are required. The existing database is extended by one additive transcript_live_metrics table on startup. History records from 1.5 already have the artifact snapshot; earlier rows without one cannot be reconstructed. The source rollback retains the additive table (old code ignores it).
+Requires SonicDeck 1.6.0. Stop backend/frontend and apply updater, then restart. No new dependencies, database migration or Rust rebuild.
 
-Tests:
-- Deterministic 45 seconds of PCM: exact byte sequence, three overlapping windows, injected review failure retaining the draft, duration limit and spool cleanup.
-- Real native 85-second synthetic English speech burst: all received audio decoded and reviewed; five text sections, ordered word times, exact model package and saved history; 82 seconds peak backlog in first run.
-- Accepted 8-second prefix persisted after client disconnect with capture_complete=false.
-- Native legacy REST and WebSocket integration, auto language detection, partial/final/replace events, history provenance.
-- Existing registry migration, 1,000-row history, dashboard, API key, bulk exports and worklet tests.
-- Vite production build and TypeScript checking.
+The previous 20-second segmentation and concurrent native review jobs are replaced with five-second cores and one-second context, a two-second preview if idle, serial native decoding, and bounded active-blank streaming retries. The native source has a 20-second forced-cut path and dynamically drops streaming when CPU processing falls behind; this is relevant to the reported issue but the exact linked video was unavailable for reproduction. Browser tab audio capture, raw microphone option, stereo downmix, missing-input timeline preservation, visible gap/quiet indicators and optional local first-90s WAV diagnostic are included.
 
-Test environment: Linux with installed native TinyASR library and English package. Not an accuracy benchmark. No claim of zero recognition errors. Real meetings with multiple speakers, Tamil speech, macOS microphone capture, multi-hour recordings, and live PostgreSQL were not tested. Temporary PCM is limited by configured maximum session duration (default 3600 seconds), ~115 MB per hour per session. An abrupt server process/disk failure or unreceived network packets are not recoverable by this pipeline. Model switches are intentionally disabled while recording.
+Validated on Linux:
+- 60 seconds of real-time paced synthetic English speech with pink noise: 12 final sections, 11 previews, maximum pending 6.6s; sections 20–25/25–30/30–35/35–40 delivered at 26.2/31.2/36.3/41.2 seconds (before stop). This is not a word-error-rate benchmark.
+- Deterministic sample audit, simulated native error at 20s, recovery, unrecognized section at 30s, no sample skip, duration and cleanup.
+- Actual English REST and legacy WebSocket integration, automatic language detection.
+- AudioWorklet 16/44.1/48 kHz resampling, right-channel stereo downmix and missing-input silence.
+- TypeScript and Vite build.
+
+Not tested: exact YouTube clip, Chrome tab sharing on the user's Mac, real Tamil/mixed-language speech, multi-hour sessions. A low-energy or noisy input may still be unrecognized. The optional browser diagnostic helps establish whether the captured input has missing/suppressed audio. No guaranteed zero word errors.

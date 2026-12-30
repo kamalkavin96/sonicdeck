@@ -1,4 +1,4 @@
-# SonicDeck 1.6 — Voice Studio
+# SonicDeck 1.6.1 — Voice Studio
 
 Self-hosted FastAPI server with native TinyASR streaming inference, REST upload, React/TypeScript/Vite/Tailwind CSS dashboard, API key auth, SQLite or PostgreSQL history. The interface is a compact, original workspace design with light and dark themes.
 
@@ -58,15 +58,17 @@ Models → Registry:
 
 New transcripts, including WebSocket completions, persist the actual model ID, display name, provider, artifact/repository and configured revision in a separate provenance table. Older records show "Not recorded" because the actual model cannot be reconstructed reliably. Native auto-detection records the speech model actually used, not the detector. Historical model information survives registry deletion. A repository without a configured revision does not imply a pinned commit.
 
-## Long-form live transcription
+## Long-form live transcription (1.6.1)
 
-Live capture no longer waits for native inference. The server spools accepted PCM to a private temporary disk file, while a separate decoder reads the ordered audio and streams low-latency draft sections. Optional background correction (default on) independently uses TinyASR's full-context file decoder for 20-second core sections with up to three seconds of context on each side. Corrected words belong to a single timestamp range, and the UI replaces only the corresponding section. Empty or substantially shorter corrections retain the live draft; after recording, late draft commits are reconciled before history is saved.
+The old 20-second review pipeline is replaced. The native engine has its own 20-second forced-cut and load-sensitive streaming behavior; running long-lived draft and full-context review at the same time could stall delivery on slower CPUs. The new path spools accepted PCM and schedules independent five-second cores, with up to one second of adjacent context on each side and a short preview after two seconds when the decoder is idle. Every core advances by its exact sample count, independent of speech detection. Fast previews use a narrow beam; Accurate final pass uses a wider beam. Native calls are serialized per session, with no competing long-running review job. A blank active core gets a fresh short streaming retry; unrecognized active sections are labeled instead of silently disappearing. This is a recognition heuristic, not a guarantee of verbatim speech.
 
-The UI reports received, decoded, reviewed, and queued audio time; stop drains the accepted PCM before completion. A single shared correction slot and draft-priority throttling limit CPU contention. Use the **Background correction** toggle to choose fast live-only mode. The existing configurable session duration limit remains in Settings. Raw audio is temporary and not retained after processing. A lost connection may preserve the accepted prefix in History when history saving is enabled; audio that never reached the server cannot be recovered. A server process failure or full disk can still interrupt recording.
+Input options:
+- Microphone (speech): optional echo cancellation, noise suppression and auto gain.
+- Microphone (raw / playback): bypass browser speech filters that may suppress playback.
+- Browser tab / shared audio: in a browser supporting tab audio capture (e.g. Chrome), choose the tab and enable audio sharing. Only audio tracks are processed or sent to SonicDeck; the browser may require a video track for its share permission. No video frames are sent.
+- Optional diagnostic WAV: keep the first 90 seconds of captured 16 kHz mono PCM in browser memory, then download locally after stopping. No extra server upload/storage. Enable only if you want a diagnostic recording.
 
-The model selector displays the exact package filename stem (e.g. `ta-te-kn-ml`), display name, and actual selection during a session. With auto language detection, a pinned speech package restricts detection candidates to supported languages. Changes are locked until the session is finalized to avoid changing native model state mid-stream. History displays the exact package, the model name and the provider. Existing v1.5 history already contains artifact metadata when recorded.
-
-Audio continuity is not a guarantee of word-for-word recognition. Background correction can also misrecognize speech, especially overlapping speakers, non-speech, noise or mixed languages. Review boundaries use timestamps and may still have recognition mistakes. Test with your real recordings.
+The model stays fixed per session. The app shows captured/received/decoded progress, possible audio gaps, and quiet input. Existing history and model package provenance are preserved. Raw server PCM is temporary and bounded by the session limit. Browser-disconnected or never-received audio cannot be recovered.
 
 ## Audio processing profiles
 

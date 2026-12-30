@@ -44,7 +44,7 @@ class Native:
         if not p: raise RuntimeError(err.value.decode(errors='replace'))
         self.tinyasr_set_threads(p,threads)
         return p
-    def session(self, model, language, beam=4): return Recognition(self,model,language,beam,False)
+    def session(self, model, language, beam=4,low_cpu=False): return Recognition(self,model,language,beam,False,low_cpu)
     def file(self, model, language, beam=4): return Recognition(self,model,language,beam,True)
     def lid(self,path,vad,threads):
         raw=path.read_bytes(); p=self.tinylid_load(raw,len(raw))
@@ -60,9 +60,9 @@ class Native:
         return (lang.value.decode(),float(prob.value)) if rc==1 else (None,None)
 
 class Recognition:
-    def __init__(self,n,m,lang,beam,file):
+    def __init__(self,n,m,lang,beam,file,low_cpu=False):
         self.n=n; self.file=file; err=C.create_string_buffer(512)
-        self.p=(n.tinyasr_file_new(m,lang.encode(),beam,err,len(err)) if file else n.tinyasr_session_new(m,lang.encode(),None,beam,0,err,len(err)))
+        self.p=(n.tinyasr_file_new(m,lang.encode(),beam,err,len(err)) if file else n.tinyasr_session_new(m,lang.encode(),None,beam,int(low_cpu),err,len(err)))
         if not self.p: raise RuntimeError(err.value.decode(errors='replace'))
     def drain(self):
         words=[]

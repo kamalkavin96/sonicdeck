@@ -89,20 +89,19 @@ All registry endpoints require the admin key. Paths below are prefixed with /api
 Native streaming remains TinyASR. Optional Whisper is file-only; other integrations are discovery-only. Older history model fields are null.
 
 
-## SonicDeck 1.6 — queued live transcription
+## SonicDeck 1.6.1 — short-window live transcription
 
-Legacy protocol 1 retains partial/final/replace events and adds progress messages. Corrections are whole-transcript replace events for legacy clients. New UI uses protocol 2, which sends compact segment replacement events instead of retransmitting the whole transcript on every update.
+Protocol 1 still delivers partial/final/replace events and progress. Protocol 2 sends compact updates for individual segments.
 
-Start example:
 ```json
 {"type":"start","api_key":"YOUR_KEY","language":"ta","model_id":"ta","protocol":2,"review":true,"sample_rate":16000,"channels":1,"encoding":"pcm_s16le"}
 ```
 
-- `review` defaults to true. Set false for fast live-only inference. The same actual model is used for the live and review passes.
-- `segment` (protocol 2): stable `segment_id` (zero-based), `start` and `end` seconds, `text`, `partial`, `status` (draft, reviewed, retained, final). Replace the full text and partial for **that ID only**, maintaining ascending ID order. Retained means the available draft was kept rather than risking a damaging or failed review.
-- `progress`: received_seconds, processed_seconds, reviewed_seconds (review attempted coverage), pending_seconds (live decode queue), review_failed, retained_segments, review_enabled.
-- `completed`: authoritative final text/timed words, provenance, progress metrics, capture_complete and finish_reason. Wait for this after sending stop, even when correction exceeds capture duration.
-- `ready` and auto `language` events include model_id, model_name, provider_name, model_artifact (e.g. ta-te-kn-ml.tzf), when resolved.
-- History stores the capture and review metrics in a separate relational table and returns the exact model artifact. The old rows are not rewritten. Search matches model ID and artifact in addition to model/provider names.
+- `review` defaults to true, now selecting the accurate full-context final pass (beam 4); false uses fast final pass (beam 1). Preview uses beam 1, and only runs when a full core isn't already ready.
+- `ready.segment_seconds` is 5. Each five-second core has up to one second of adjacent context; the last core may be shorter. Read the value from ready, do not hard-code old 20-second intervals.
+- `segment`: stable segment_id, start/end seconds, text, partial, and status: draft, reviewed, retained, final, quiet, unrecognized. Replace only the corresponding segment. Quiet means low energy and no recognized words; unrecognized means active audio returned no words after a fresh short streaming retry. These are not speech-presence or accuracy guarantees.
+- `progress`: received_seconds, processed_seconds, reviewed_seconds, pending_seconds, review_failed, retained_segments, review_enabled, recognition_gaps, rescued_segments, preview_seconds.
+- `completed` contains authoritative final words/text, actual model artifact/provider and accepted-audio coverage. Wait after stop even if decode is behind. Capture_complete indicates whether accepted audio was successfully traversed, not whether every word was recognized.
+- Model/language auto-detection is resolved once; pinned models restrict detection candidates. Legacy history and provenance schema are unchanged.
 
-The server uses the installed native TinyASR ABI, a temporary disk-backed PCM spool, one globally limited background review lane and fixed overlapping review windows. The audio duration setting remains the accepted-audio limit; there is no inference deadline once stop is received. Raw audio is discarded on session cleanup. A disconnect is not an automatic reconnect/resume protocol; only the accepted prefix may be saved.
+Native calls are serial within each session; accepted audio is spooled independently. No model Rust rebuild is needed. The 20-second native forced-cut path is avoided by using fresh short full-context passes; a short streaming retry is used on active blank sections. Server raw audio is temporary. Browser tab capture is local user-selected audio, not a server URL download.
