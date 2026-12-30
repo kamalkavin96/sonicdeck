@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-sensevoice",
+    "provider": "sensevoice",
+    "name": "SenseVoice Small",
+    "kind": "Open weights",
+    "requirement": "FunASR adapter"
+  }
+]

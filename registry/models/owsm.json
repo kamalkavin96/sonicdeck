@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-owsm",
+    "provider": "owsm",
+    "name": "OWSM v4 Base / Small / Medium",
+    "kind": "Open weights",
+    "requirement": "ESPnet adapter"
+  }
+]

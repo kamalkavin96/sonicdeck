@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-cohere",
+    "provider": "cohere",
+    "name": "Cohere Transcribe 2 / Nano",
+    "kind": "Open weights",
+    "requirement": "Model-specific adapter"
+  }
+]

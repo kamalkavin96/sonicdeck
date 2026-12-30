@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-apple-speech",
+    "provider": "apple-speech",
+    "name": "Speech / Dictation",
+    "kind": "Device SDK",
+    "requirement": "Apple platform integration"
+  }
+]

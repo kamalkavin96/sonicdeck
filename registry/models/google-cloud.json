@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-google-cloud",
+    "provider": "google-cloud",
+    "name": "Chirp 3",
+    "kind": "Cloud API",
+    "requirement": "Credentials and API adapter"
+  }
+]

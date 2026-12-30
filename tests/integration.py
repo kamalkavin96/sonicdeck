@@ -19,8 +19,8 @@ async def run():
             key=(await h.post('/api/v1/keys',headers=HEAD,json={'name':'integration-test'})).json(); client={'X-API-Key':key['key']}
             try:
                 assert (await h.get('/api/v1/transcriptions',headers=client)).status_code==403
-                r=await h.post('/api/v1/transcribe',headers=client,files={'file':(path.name,path.read_bytes())},data={'language':'en'}); r.raise_for_status(); item=r.json(); assert item['text'].strip() and item['words']; print('REST English:',item['text'],flush=True)
-                assert (await h.get('/api/v1/transcriptions/'+item['id'],headers=HEAD)).json()['text']==item['text']
+                r=await h.post('/api/v1/transcribe',headers=client,files={'file':(path.name,path.read_bytes())},data={'language':'en'}); r.raise_for_status(); item=r.json(); assert item['text'].strip() and item['words'] and item['model_id'] and item['model_name'] and item['provider_name']; print('REST English:',item['text'],flush=True)
+                saved=(await h.get('/api/v1/transcriptions/'+item['id'],headers=HEAD)).json(); assert saved['text']==item['text'] and saved['model_id']==item['model_id']
                 assert (await h.delete('/api/v1/transcriptions/'+item['id'],headers=HEAD)).status_code==200
                 r=await h.post('/api/v1/transcribe',headers=client,files={'file':(path.name,path.read_bytes())},data={'language':'auto'}); r.raise_for_status(); item=r.json(); assert item['language']=='en' and item['text']; print('REST Auto:',item['language'],item['confidence'],item['text'],flush=True); await h.delete('/api/v1/transcriptions/'+item['id'],headers=HEAD)
                 async with websockets.connect(BASE.replace('http','ws',1)+'/api/v1/ws/transcribe',additional_headers=client,proxy=None,max_size=16*1024*1024) as ws:
@@ -33,9 +33,10 @@ async def run():
                         types=set()
                         async for msg in ws:
                             e=json.loads(msg); types.add(e['type'])
+                            if e['type']=='language': assert e['model_id'] and e['provider_name']
                             if e['type']=='error': raise AssertionError(e)
                             if e['type']=='completed':
-                                assert e['text'] and e['language']=='en'; assert {'partial','final','language'}<=types; print('WS events:',sorted(types),'text:',e['text'],flush=True); return e
+                                assert e['text'] and e['language']=='en' and e['model_id'] and e['model_name']; assert {'partial','final','language'}<=types; print('WS events:',sorted(types),'text:',e['text'],flush=True); return e
                         raise AssertionError('Socket closed without completion')
                     _,item=await asyncio.gather(send(),receive()); await h.delete('/api/v1/transcriptions/'+item['id'],headers=HEAD)
                 async with websockets.connect(BASE.replace('http','ws',1)+'/api/v1/ws/transcribe',proxy=None) as ws:

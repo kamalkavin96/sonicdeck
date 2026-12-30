@@ -4,7 +4,12 @@ Pass --download-hindi to test another verified official package (about 32 MB).
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from backend.models import Models, GROUPS, CATALOG, FILES
+from backend.models import Models
+from backend.store import Store
+from backend.registry import Registry
+from backend import catalog as cat, config as c
+reg=Registry(Store(c.DB));reg.init();cat.configure(reg)
+GROUPS,CATALOG,FILES=cat.GROUPS,cat.CATALOG,cat.FILES
 m=Models()
 assert len(GROUPS)==39 and len(CATALOG)==74
 assert all(g['file'] in FILES for g in GROUPS.values())

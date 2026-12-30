@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-qwen3-asr",
+    "provider": "qwen3-asr",
+    "name": "Qwen3-ASR 0.6B / 1.7B",
+    "kind": "Open weights",
+    "requirement": "Qwen adapter"
+  }
+]

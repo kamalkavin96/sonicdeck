@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 
-export type HistoryItem={id:string;language:string;source:string;seconds:number;text:string;created?:string;text_length?:number};
+export type HistoryItem={id:string;language:string;source:string;seconds:number;text:string;created?:string;text_length?:number;model_id?:string;model_name?:string;model_artifact?:string;capture_complete?:boolean|null;provider_name?:string;audio_profile?:string};
 type HistoryPage={items:HistoryItem[];next_cursor:string|null;total:number|null;all_total:number|null};
 type Filters={search:string;language:string;source:string};
 

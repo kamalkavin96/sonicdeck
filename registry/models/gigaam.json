@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-gigaam",
+    "provider": "gigaam",
+    "name": "GigaAM Multi v2",
+    "kind": "Open weights",
+    "requirement": "Model-specific adapter"
+  }
+]

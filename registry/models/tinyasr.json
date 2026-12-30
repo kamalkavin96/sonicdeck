@@ -1,0 +1,197 @@
+[
+  {
+    "id": "am",
+    "provider": "tinyasr",
+    "name": "Amharic"
+  },
+  {
+    "id": "ar",
+    "provider": "tinyasr",
+    "name": "Arabic"
+  },
+  {
+    "id": "be",
+    "provider": "tinyasr",
+    "name": "Belarusian"
+  },
+  {
+    "id": "bg",
+    "provider": "tinyasr",
+    "name": "Bulgarian / Serbian / Croatian / Bosnian / Slovenian / Macedonian"
+  },
+  {
+    "id": "bn",
+    "provider": "tinyasr",
+    "name": "Bengali"
+  },
+  {
+    "id": "el",
+    "provider": "tinyasr",
+    "name": "Greek"
+  },
+  {
+    "id": "en-es-it-pt",
+    "provider": "tinyasr",
+    "name": "English / Spanish / Italian / Portuguese"
+  },
+  {
+    "id": "en-fa",
+    "provider": "tinyasr",
+    "name": "English / Persian"
+  },
+  {
+    "id": "en-km",
+    "provider": "tinyasr",
+    "name": "English / Khmer"
+  },
+  {
+    "id": "en",
+    "provider": "tinyasr",
+    "name": "English / Russian / Ukrainian"
+  },
+  {
+    "id": "fa",
+    "provider": "tinyasr",
+    "name": "Persian"
+  },
+  {
+    "id": "fr",
+    "provider": "tinyasr",
+    "name": "French / German"
+  },
+  {
+    "id": "gu",
+    "provider": "tinyasr",
+    "name": "Gujarati / Bengali / Punjabi / Sinhala / Odia / Assamese"
+  },
+  {
+    "id": "he",
+    "provider": "tinyasr",
+    "name": "Hebrew"
+  },
+  {
+    "id": "hi",
+    "provider": "tinyasr",
+    "name": "Hindi / Marathi / Urdu"
+  },
+  {
+    "id": "hu",
+    "provider": "tinyasr",
+    "name": "Hungarian / Finnish / Estonian"
+  },
+  {
+    "id": "id",
+    "provider": "tinyasr",
+    "name": "Indonesian / Malay"
+  },
+  {
+    "id": "ja",
+    "provider": "tinyasr",
+    "name": "Japanese"
+  },
+  {
+    "id": "ka",
+    "provider": "tinyasr",
+    "name": "Georgian / Armenian"
+  },
+  {
+    "id": "kk",
+    "provider": "tinyasr",
+    "name": "Kazakh / Kyrgyz"
+  },
+  {
+    "id": "ko",
+    "provider": "tinyasr",
+    "name": "Korean"
+  },
+  {
+    "id": "ku",
+    "provider": "tinyasr",
+    "name": "Kurdish (Kurmanji) / Kurdish (Sorani)"
+  },
+  {
+    "id": "lt",
+    "provider": "tinyasr",
+    "name": "Lithuanian / Latvian"
+  },
+  {
+    "id": "mn",
+    "provider": "tinyasr",
+    "name": "Mongolian"
+  },
+  {
+    "id": "my",
+    "provider": "tinyasr",
+    "name": "Burmese"
+  },
+  {
+    "id": "nl",
+    "provider": "tinyasr",
+    "name": "Dutch / Swedish / Norwegian / Danish / Icelandic / Afrikaans"
+  },
+  {
+    "id": "pl",
+    "provider": "tinyasr",
+    "name": "Polish / Czech / Slovak"
+  },
+  {
+    "id": "ro",
+    "provider": "tinyasr",
+    "name": "Romanian / Albanian"
+  },
+  {
+    "id": "ta",
+    "provider": "tinyasr",
+    "name": "Tamil / Telugu / Kannada / Malayalam"
+  },
+  {
+    "id": "tg",
+    "provider": "tinyasr",
+    "name": "Tajik"
+  },
+  {
+    "id": "th",
+    "provider": "tinyasr",
+    "name": "Thai / Lao"
+  },
+  {
+    "id": "tk",
+    "provider": "tinyasr",
+    "name": "Turkmen"
+  },
+  {
+    "id": "tr",
+    "provider": "tinyasr",
+    "name": "Turkish / Azerbaijani"
+  },
+  {
+    "id": "tt",
+    "provider": "tinyasr",
+    "name": "Tatar / Bashkir"
+  },
+  {
+    "id": "uz",
+    "provider": "tinyasr",
+    "name": "Uzbek"
+  },
+  {
+    "id": "vi",
+    "provider": "tinyasr",
+    "name": "Vietnamese"
+  },
+  {
+    "id": "yue",
+    "provider": "tinyasr",
+    "name": "Cantonese"
+  },
+  {
+    "id": "zh",
+    "provider": "tinyasr",
+    "name": "Mandarin Chinese"
+  },
+  {
+    "id": "auto",
+    "provider": "tinyasr",
+    "name": "Automatic language detection"
+  }
+]

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-moonshine",
+    "provider": "moonshine",
+    "name": "Moonshine",
+    "kind": "On-device",
+    "requirement": "Separate runtime"
+  }
+]

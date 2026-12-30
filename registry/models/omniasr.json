@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-omniasr",
+    "provider": "omniasr",
+    "name": "OmniASR LLM 7B / CTC 300M",
+    "kind": "Open weights",
+    "requirement": "Model-specific adapter"
+  }
+]

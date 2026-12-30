@@ -1,0 +1,77 @@
+[
+  {
+    "id": "tinyasr",
+    "name": "TinyASR",
+    "adapter": "tinyasr"
+  },
+  {
+    "id": "whisper",
+    "name": "Whisper",
+    "adapter": "whisper"
+  },
+  {
+    "id": "moonshine",
+    "name": "Useful Sensors",
+    "adapter": "discovery"
+  },
+  {
+    "id": "owsm",
+    "name": "ESPnet",
+    "adapter": "discovery"
+  },
+  {
+    "id": "cohere",
+    "name": "Cohere",
+    "adapter": "discovery"
+  },
+  {
+    "id": "parakeet",
+    "name": "NVIDIA",
+    "adapter": "discovery"
+  },
+  {
+    "id": "omniasr",
+    "name": "Meta",
+    "adapter": "discovery"
+  },
+  {
+    "id": "qwen3-asr",
+    "name": "Alibaba",
+    "adapter": "discovery"
+  },
+  {
+    "id": "gigaam",
+    "name": "SaluteDevices",
+    "adapter": "discovery"
+  },
+  {
+    "id": "sensevoice",
+    "name": "FunAudioLLM",
+    "adapter": "discovery"
+  },
+  {
+    "id": "google-mlkit",
+    "name": "Google",
+    "adapter": "discovery"
+  },
+  {
+    "id": "apple-speech",
+    "name": "Apple",
+    "adapter": "discovery"
+  },
+  {
+    "id": "google-cloud",
+    "name": "Google Cloud",
+    "adapter": "discovery"
+  },
+  {
+    "id": "microsoft",
+    "name": "Microsoft",
+    "adapter": "discovery"
+  },
+  {
+    "id": "mistral",
+    "name": "Mistral / OpenRouter",
+    "adapter": "discovery"
+  }
+]

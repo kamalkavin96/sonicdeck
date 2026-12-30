@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-parakeet",
+    "provider": "parakeet",
+    "name": "Parakeet TDT 0.6B v3",
+    "kind": "Open weights",
+    "requirement": "NeMo adapter"
+  }
+]

@@ -4,6 +4,11 @@ import os, sys, subprocess
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from backend.models import Models
 from backend.recognition import Stream, transcribe_file, word_text
+from backend.store import Store
+from backend.registry import Registry
+from backend import catalog as cat, config as c
+reg=Registry(Store(c.DB));reg.init();cat.configure(reg)
+GROUPS,CATALOG,FILES=cat.GROUPS,cat.CATALOG,cat.FILES
 m=Models(); pcm=subprocess.check_output(['ffmpeg','-v','error','-i',os.environ['TAMIL_WAV'],'-ar','16000','-ac','1','-f','s16le','-'])
 try:
     detected,p=m.detect(pcm); assert detected=='ta'; print('Tamil detection',detected,p)

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-google-mlkit",
+    "provider": "google-mlkit",
+    "name": "ML Kit Basic",
+    "kind": "Device SDK",
+    "requirement": "Android integration"
+  }
+]

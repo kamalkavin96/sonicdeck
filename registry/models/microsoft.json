@@ -1,0 +1,9 @@
+[
+  {
+    "id": "benchmark-microsoft",
+    "provider": "microsoft",
+    "name": "MAI Transcribe 2.5",
+    "kind": "Cloud API",
+    "requirement": "Credentials and API adapter"
+  }
+]

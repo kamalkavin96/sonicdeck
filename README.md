@@ -1,4 +1,4 @@
-# TinyASR Studio 1.2 — local workspace
+# SonicDeck 1.6 — Voice Studio
 
 Self-hosted FastAPI server with native TinyASR streaming inference, REST upload, React/TypeScript/Vite/Tailwind CSS dashboard, API key auth, SQLite or PostgreSQL history. The interface is a compact, original workspace design with light and dark themes.
 
@@ -39,21 +39,58 @@ DATABASE_URL=sqlite:///./data/app.db
 
 Admin credentials and optional data directory/native library path are startup-only and not returned by API. Do not publish the admin key or database password. Default binding is local; exposing the service to a network requires appropriate firewall and TLS/reverse proxy protection.
 
+## Optional additional provider: Whisper
+SonicDeck has a separate provider adapter for local file transcription using CPU INT8 via faster-whisper. It does not replace the native streaming engine. The optional runtime is not installed automatically:
+```bash
+.venv/bin/python -m pip install "faster-whisper>=1.1,<2"
+```
+Or use Models → External providers → Install runtime while the server is running in its project virtual environment. The install job uses fixed supported packages, verifies import in a new process, and asks for a restart. Then Models → External providers → Local Whisper: download/load Tiny, Base, Small, Large v3, or Large v3 Turbo. Audio files → Inference provider → Whisper → choose an installed model and language. For lower memory use, begin with Tiny or Base. Models are stored under the configured data directory in provider-models/whisper. No cloud ASR call is made. The discovery list is informational; other model families require specific adapters. Native TinyASR remains the only live/WS engine in this release.
+
+## Relational model registry
+
+The JSON files in `registry/` are seed inputs only. On first startup the database creates normalized `providers`, `models`, `languages`, `model_languages` and native artifact/file tables. The migration from 1.4 preserves custom registrations and explicitly removed defaults, then drops the obsolete JSON-definition tables. SQLite makes a pre-migration backup in the database directory's `.backups/` folder; back up PostgreSQL manually before upgrading. The scalar schema version prevents repeated imports.
+
+Models → Registry:
+- Add a provider or model, with confirmation. Native registration is limited to verified official artifact IDs; optional Whisper repositories must contain compatible CTranslate2 weights.
+- Delete a provider with database cascade to models and model-language mappings. Deleting a registration unloads any loaded model; active sessions block changes. The cached weights and transcript history are retained.
+- Restore missing defaults from a selected provider or the entire bundled catalog. Existing custom entries and conflicts are preserved (no silent replacement). Default weights are not downloaded on restore.
+- Language support is stored as many-to-many relationships; Whisper declarations are refreshed from the runtime on successful load.
+
+New transcripts, including WebSocket completions, persist the actual model ID, display name, provider, artifact/repository and configured revision in a separate provenance table. Older records show "Not recorded" because the actual model cannot be reconstructed reliably. Native auto-detection records the speech model actually used, not the detector. Historical model information survives registry deletion. A repository without a configured revision does not imply a pinned commit.
+
+## Long-form live transcription
+
+Live capture no longer waits for native inference. The server spools accepted PCM to a private temporary disk file, while a separate decoder reads the ordered audio and streams low-latency draft sections. Optional background correction (default on) independently uses TinyASR's full-context file decoder for 20-second core sections with up to three seconds of context on each side. Corrected words belong to a single timestamp range, and the UI replaces only the corresponding section. Empty or substantially shorter corrections retain the live draft; after recording, late draft commits are reconciled before history is saved.
+
+The UI reports received, decoded, reviewed, and queued audio time; stop drains the accepted PCM before completion. A single shared correction slot and draft-priority throttling limit CPU contention. Use the **Background correction** toggle to choose fast live-only mode. The existing configurable session duration limit remains in Settings. Raw audio is temporary and not retained after processing. A lost connection may preserve the accepted prefix in History when history saving is enabled; audio that never reached the server cannot be recovered. A server process failure or full disk can still interrupt recording.
+
+The model selector displays the exact package filename stem (e.g. `ta-te-kn-ml`), display name, and actual selection during a session. With auto language detection, a pinned speech package restricts detection candidates to supported languages. Changes are locked until the session is finalized to avoid changing native model state mid-stream. History displays the exact package, the model name and the provider. Existing v1.5 history already contains artifact metadata when recorded.
+
+Audio continuity is not a guarantee of word-for-word recognition. Background correction can also misrecognize speech, especially overlapping speakers, non-speech, noise or mixed languages. Review boundaries use timestamps and may still have recognition mistakes. Test with your real recordings.
+
+## Audio processing profiles
+
+Audio files → Audio profile: Original audio (unfiltered), Clean speech, Noisy speech, Song / music background. FFmpeg performs mono 16 kHz conversion and optional filtering/denoising/compression before inference. The REST default remains `raw` for compatibility; the UI starts with Clean speech. Try Original audio if the processed output sounds worse. Music mode emphasizes the vocal band but does not separate vocals, remove every noise, or guarantee exact lyrics. Whisper file inference is an optional alternative; its music profile disables speech-only VAD and prior-text conditioning, and uses a slightly wider beam. This optional mode was not inference-tested in this upgrade. Live microphone capture retains browser echo cancellation, noise suppression and automatic gain options.
+
+Whisper download retries retain partial files in the data directory. Existing incomplete model directories are archived before replacement; valid existing models are retained. The download is not usable until its required model/config/tokenizer files exist. Runtime install supports only fixed packages and binary wheels; use the project virtual environment. On a Python/platform with no compatible wheels, use Python 3.12 and retry. Corporate TLS errors require trusted CA configuration, not disabling verification. Other benchmark providers remain discovery-only unless an adapter is implemented.
+
 ## Daily workflow
 
 - Live transcription: native server-side PCM streaming, partial and finalized text, audio processing preferences, copy/export and timing view. Allow microphone permission and use localhost or HTTPS.
 - Audio files: upload media, choose language/model, see transcript.
-- History: server filters, 50 items per load, cursor-based infinite scroll, fixed header and full transcript detail. Export loaded previews is explicitly a preview export, while row export returns complete text.
+- History: server filters, 50 items per load, cursor-based infinite scroll, fixed header and full transcript detail. Select up to 500 loaded records across batches; export full text as JSON or TXT, or confirm bulk deletion.
 - Models: download/load/unload/verify/delete official model packages, compatible language choices, auto language detection from installed models. Model list is finite and all rows can be viewed within the fixed scroll region.
-- Sessions: active inference monitor. API keys: create/revoke transcription-only client credentials.
+- Sessions: active inference monitor. API keys: create, disable, re-enable or permanently revoke transcription-only client credentials. Disabled keys cannot authenticate new requests. Existing open WebSocket sessions are not terminated by disabling a key.
+- Dashboard: database-wide history counts and durations, language split, model inventory, active/inactive client credentials, resources and inference slots.
 - API playground: request editor, code snippets and response panel. Swagger at `/docs`.
 
-See [API reference](docs/API.md) and [workspace validation](docs/WORKSPACE_UPDATE.md).
+See [API reference](docs/API.md) and [upgrade and validation](docs/RELATIONAL_UPDATE.md).
 
 ## Project layout
 
 ```
-backend/       API, native binding, recognition, persistence
+backend/       API, registry, native binding, recognition, persistence
+registry/      One-time seed definitions and native artifact metadata
 frontend/      React + TypeScript + Vite + Tailwind, compiled UI
 engine/        Native source/build materials
 scripts/       Setup, native build, local run
