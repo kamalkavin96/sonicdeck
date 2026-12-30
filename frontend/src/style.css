@@ -184,3 +184,6 @@ h1{font-weight:700}
 .segment-text{margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .segment-text .partial{opacity:.75}
 .capture-column .details dd{overflow-wrap:anywhere}
+
+.live-current .segment-text .partial{color:var(--text);opacity:1;font-style:normal}
+.live-current{border-left:2px solid var(--accent);padding-left:8px}

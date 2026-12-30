@@ -24,7 +24,7 @@ async def lifespan(app):
     if len(c.KEY)<24: raise RuntimeError('Set APP_API_KEY (at least 24 characters) in .env or environment')
     c.DATA.mkdir(parents=True,exist_ok=True); store.init(); registry.init(); cat.configure(registry); app.state.review_slots=ReviewSlots(); yield
     models.close()
-app=FastAPI(title='SonicDeck API',version='1.6.1',lifespan=lifespan)
+app=FastAPI(title='SonicDeck API',version='1.9.0',lifespan=lifespan)
 header=APIKeyHeader(name='X-API-Key',auto_error=False)
 def role(key):
     if not isinstance(key,str) or not key or len(key)>512: return None
@@ -195,6 +195,11 @@ def save_settings(settings:c.RuntimeSettings):
     try: c.update_settings(settings)
     except OSError as e: log.exception('Settings write failed'); raise HTTPException(503,'Could not persist settings') from e
     return c.public_settings()
+@app.get('/api/v1/transcriptions/{id}/chain',dependencies=[Depends(admin)])
+def history_chain(id:str):
+    items=store.chain(id)
+    if not items:raise HTTPException(404,'Not found')
+    return items
 @app.get('/api/v1/transcriptions/{id}' ,dependencies=[Depends(admin)])
 def get_history(id:str):
     item=store.get(id)
@@ -252,7 +257,7 @@ async def websocket(ws:WebSocket):
     origin=ws.headers.get('origin');host=ws.headers.get('host');cfg=c.runtime()
     if origin and origin not in cfg.allowed_origins and not (urlsplit(origin).scheme in ('http','https') and urlsplit(origin).netloc==host):
         await ws.close(code=1008);return
-    await ws.accept();id=None;pipeline=None;tasks=[];heartbeat=None;heartbeat_stop=asyncio.Event();connected=True;lock=asyncio.Lock()
+    await ws.accept();id=None;pipeline=None;review_lease=None;tasks=[];heartbeat=None;heartbeat_stop=asyncio.Event();connected=True;lock=asyncio.Lock()
     async def send(event):
         nonlocal connected
         if not connected:return
@@ -273,18 +278,28 @@ async def websocket(ws:WebSocket):
             while True:
                 remaining=deadline-time.monotonic()
                 if remaining<=0:return 'capture time limit'
-                msg=await asyncio.wait_for(ws.receive(),min(60,remaining))
+                try:msg=await asyncio.wait_for(ws.receive(),min(60,remaining))
+                except asyncio.TimeoutError:
+                    if pipeline.spool.paused:continue
+                    return 'audio intake timeout'
                 if msg['type']=='websocket.disconnect':connected=False;return 'connection interrupted'
                 if msg.get('bytes') is not None:
+                    if pipeline.spool.paused:return 'PCM received while paused'
                     ok=pipeline.spool.append(msg['bytes'])
                     sessions[id].update(seconds=round(pipeline.spool.size/RATE,3),received_seconds=round(pipeline.spool.size/RATE,3))
                     if not ok:return 'audio duration limit'
                 else:
                     command=json.loads(msg.get('text') or '{}')
                     if not isinstance(command,dict):return 'invalid command'
+                    if command.get('type') in ('pause','resume'):
+                        paused=command['type']=='pause'
+                        pipeline.spool.paused=paused;pipeline.spool.changed.set()
+                        sessions[id]['paused']=paused
+                        await send({'type':'paused' if paused else 'resumed','received_seconds':round(pipeline.spool.size/RATE,3)})
+                        continue
                     if command.get('type')=='ping':await send({'type':'pong'});continue
                     if command.get('type')=='stop':return 'stop' if not command.get('interrupted') else 'client reported interruption'
-                    return 'expected stop or ping'
+                    return 'expected stop, pause, resume or ping'
         except (WebSocketDisconnect,ConnectionError):connected=False;return 'connection interrupted'
         except asyncio.TimeoutError:return 'audio intake timeout'
         except (ValueError,OSError,RuntimeError) as e:
@@ -299,13 +314,30 @@ async def websocket(ws:WebSocket):
         if start.get('type')!='start' or start.get('sample_rate',16000)!=16000 or start.get('channels',1)!=1 or start.get('encoding','pcm_s16le')!='pcm_s16le':raise ValueError('Expected start with mono 16 kHz PCM signed int16 little-endian')
         protocol=start.get('protocol',1);review=start.get('review',True)
         if type(protocol) is not int or protocol not in (1,2) or type(review) is not bool:raise ValueError('Use protocol 1 or 2 and a boolean review option')
+        parent=start.get('continuation_of')
+        if parent is not None:
+            if not isinstance(parent,str) or len(parent)>64 or await run_in_threadpool(role,ws.headers.get('x-api-key') or start.get('api_key'))!='admin':
+                raise ValueError('Continuation requires a saved live transcript and admin key')
+            old=await run_in_threadpool(store.get,parent)
+            if not old or old['source']!='live':raise ValueError('Previous live transcript not found')
         id=reserve('live',lang);langcheck(lang);modelcheck(lang,model_id)
-        pipeline=RollingLive(models,registry,lang,model_id,send,sessions[id],c.DATA,cfg.max_session_seconds,ws.app.state.review_slots,protocol,review)
+        review_id=start.get('review_model_id')
+        reviewer=None;review_meta={}
+        if review_id is not None:
+            if not review or not isinstance(review_id,str) or not 1<=len(review_id)<=64:
+                raise ValueError('Choose a valid correction model and enable background correction')
+            prov=registry.provenance(review_id)
+            if prov['provider']!='whisper':raise ValueError('Correction model must be a multilingual Whisper model')
+            lease=providers.mixed_reviewer(review_id)
+            reviewer=await asyncio.to_thread(lease.__enter__);review_lease=lease
+            review_meta={f'review_{k}':v for k,v in prov.items()}
+        pipeline=RollingLive(models,registry,lang,model_id,send,sessions[id],c.DATA,cfg.max_session_seconds,ws.app.state.review_slots,protocol,review,reviewer,review_meta)
         await pipeline.init()
         await send({'type':'ready','language':lang,'protocol':protocol,'review':review,'segment_seconds':WINDOW,**pipeline.meta})
         if not connected:return
         receiver=asyncio.create_task(capture());draft=asyncio.create_task(pipeline.draft())
         workers=[draft]
+        if review:workers.append(asyncio.create_task(pipeline.review_audio()))
         tasks=[receiver,*workers];heartbeat=asyncio.create_task(report_progress())
         # A native decoder failure must stop intake immediately, while accepted PCM
         # is still available for the review reader. Never cancel an in-flight native call.
@@ -329,8 +361,8 @@ async def websocket(ws:WebSocket):
         heartbeat_stop.set();await heartbeat
         await pipeline.progress(True)
         info=pipeline.progress_data();complete=reason=='stop' and pipeline.processed==pipeline.spool.size and not errors
-        if not pipeline.meta:raise ValueError('No speech model could be resolved')
-        item=result(id,pipeline.language,'live',pipeline.spool.size/RATE,pipeline.words(),audio_profile='live',**pipeline.meta,
+        if not pipeline.resolved_model_id:raise ValueError('No speech model could be resolved')
+        item=result(id,pipeline.language,'live',pipeline.spool.size/RATE,pipeline.words(),audio_profile='live',continuation_of=parent,**pipeline.meta,
                     confidence=pipeline.confidence,fallback=pipeline.fallback,capture_complete=complete,finish_reason=reason,**info)
         # Preserve accepted audio's transcript on disconnect; do not create empty
         # history rows for connection-only probes.
@@ -354,6 +386,7 @@ async def websocket(ws:WebSocket):
                 if not tasks[0].done():tasks[0].cancel()
                 await asyncio.gather(*tasks,return_exceptions=True)
             await pipeline.close()
+        if review_lease:await asyncio.to_thread(review_lease.__exit__,None,None,None)
         if id:sessions.pop(id,None)
 DIST=c.ROOT/'frontend'/'dist'
 if DIST.is_dir():

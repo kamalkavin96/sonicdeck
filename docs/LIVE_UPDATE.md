@@ -1,14 +1,33 @@
-# SonicDeck 1.6.1 continuous playback hotfix
+# SonicDeck 1.9.0 — recording controls and lower correction overhead
+Requires 1.8.0. Stop backend and frontend before applying. Backup and rollback
+included. A new additive relational history table is created on startup.
+No native rebuild and no additional mandatory dependencies.
 
-Requires SonicDeck 1.6.0. Stop backend/frontend and apply updater, then restart. No new dependencies, database migration or Rust rebuild.
+Features: worklet packet flush on pause, silence-free resume on same socket,
+stop while paused, new recording, linked continuation from completed live or
+saved History, independent model provenance per part, combined text export.
+History must be enabled for persisted continuation. Chain endpoint capped at
+50 parts; previous parent deletion leaves child transcript intact. Pause time
+counts toward server wall-clock limit but not audio duration. A partial core
+continues on resume or finalizes on stop.
 
-The previous 20-second segmentation and concurrent native review jobs are replaced with five-second cores and one-second context, a two-second preview if idle, serial native decoding, and bounded active-blank streaming retries. The native source has a 20-second forced-cut path and dynamically drops streaming when CPU processing falls behind; this is relevant to the reported issue but the exact linked video was unavailable for reproduction. Browser tab audio capture, raw microphone option, stereo downmix, missing-input timeline preservation, visible gap/quiet indicators and optional local first-90s WAV diagnostic are included.
+Latency/accuracy: Whisper-first background review when selected, native fallback
+on unusable or failed output; higher confidence threshold for substitutions.
+Native-first live draft is unchanged. Memoized segment rows, memoized sorted
+transcript and copy text, 250ms meter rendering, suppress unchanged draft events.
+These changes reduce unnecessary work rather than promising precise recognition
+or real-time performance on every machine.
 
-Validated on Linux:
-- 60 seconds of real-time paced synthetic English speech with pink noise: 12 final sections, 11 previews, maximum pending 6.6s; sections 20–25/25–30/30–35/35–40 delivered at 26.2/31.2/36.3/41.2 seconds (before stop). This is not a word-error-rate benchmark.
-- Deterministic sample audit, simulated native error at 20s, recovery, unrecognized section at 30s, no sample skip, duration and cleanup.
-- Actual English REST and legacy WebSocket integration, automatic language detection.
-- AudioWorklet 16/44.1/48 kHz resampling, right-channel stereo downmix and missing-input silence.
-- TypeScript and Vite build.
-
-Not tested: exact YouTube clip, Chrome tab sharing on the user's Mac, real Tamil/mixed-language speech, multi-hour sessions. A low-energy or noisy input may still be unrecognized. The optional browser diagnostic helps establish whether the captured input has missing/suppressed audio. No guaranteed zero word errors.
+Validation (Linux):
+- Native pause/resume integration: accepted PCM duration equals processed and
+  reviewed duration, continuation chain persisted and parent deletion safe.
+- 60s paced synthetic English: first text 0.35s, 264 draft updates, 12 reviewed
+  sections, 0.9s maximum backlog, all 20–40s active sections had drafts within
+  deadline. Tested before final unchanged-event suppression tweak.
+- Actual worklet algorithm: pre-pause partial packet preserved, pause samples
+  excluded, resumed packet appended, resampling and stereo tests passed.
+- Mock hybrid priority and fallback, native failure retention, mixed fusion,
+  SQLite provenance and TypeScript/Vite builds.
+- Not tested: real Whisper inference, real mixed Tamil-English speech, exact
+  YouTube audio, browser microphone pause/resume on Mac, PostgreSQL or extended
+  production load. No 100% accuracy guarantee.

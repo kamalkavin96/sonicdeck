@@ -89,7 +89,7 @@ All registry endpoints require the admin key. Paths below are prefixed with /api
 Native streaming remains TinyASR. Optional Whisper is file-only; other integrations are discovery-only. Older history model fields are null.
 
 
-## SonicDeck 1.6.1 — short-window live transcription
+## SonicDeck 1.8.0 — immediate drafts and evidence-gated correction
 
 Protocol 1 still delivers partial/final/replace events and progress. Protocol 2 sends compact updates for individual segments.
 
@@ -97,11 +97,42 @@ Protocol 1 still delivers partial/final/replace events and progress. Protocol 2 
 {"type":"start","api_key":"YOUR_KEY","language":"ta","model_id":"ta","protocol":2,"review":true,"sample_rate":16000,"channels":1,"encoding":"pcm_s16le"}
 ```
 
-- `review` defaults to true, now selecting the accurate full-context final pass (beam 4); false uses fast final pass (beam 1). Preview uses beam 1, and only runs when a full core isn't already ready.
-- `ready.segment_seconds` is 5. Each five-second core has up to one second of adjacent context; the last core may be shorter. Read the value from ready, do not hard-code old 20-second intervals.
-- `segment`: stable segment_id, start/end seconds, text, partial, and status: draft, reviewed, retained, final, quiet, unrecognized. Replace only the corresponding segment. Quiet means low energy and no recognized words; unrecognized means active audio returned no words after a fresh short streaming retry. These are not speech-presence or accuracy guarantees.
+- `review` defaults to true, selecting deferred full-context correction (beam 4); false finishes each rolling native streaming core without correction. Drafts use beam 1, feeding 200 ms PCM batches while capture continues.
+- `ready.segment_seconds` is 5. Each five-second core has up to two seconds of adjacent correction context (one-second left context for live drafts); the last core may be shorter. Read the value from ready, do not hard-code old 20-second intervals.
+- `segment`: stable segment_id, start/end seconds, text, partial, and status: draft, pending, reviewed, retained, final, quiet, unrecognized. Replace only the corresponding segment. Pending means the live core is closed and awaiting correction. Quiet means low energy and no recognized words; unrecognized means active audio returned no words after a fresh short streaming retry. These are not speech-presence or accuracy guarantees.
 - `progress`: received_seconds, processed_seconds, reviewed_seconds, pending_seconds, review_failed, retained_segments, review_enabled, recognition_gaps, rescued_segments, preview_seconds.
 - `completed` contains authoritative final words/text, actual model artifact/provider and accepted-audio coverage. Wait after stop even if decode is behind. Capture_complete indicates whether accepted audio was successfully traversed, not whether every word was recognized.
 - Model/language auto-detection is resolved once; pinned models restrict detection candidates. Legacy history and provenance schema are unchanged.
 
-Native calls are serial within each session; accepted audio is spooled independently. No model Rust rebuild is needed. The 20-second native forced-cut path is avoided by using fresh short full-context passes; a short streaming retry is used on active blank sections. Server raw audio is temporary. Browser tab capture is local user-selected audio, not a server URL download.
+The live and correction lanes use independent native handles against the leased model. The global correction semaphore limits correction concurrency; reviews defer when live decoding falls behind. Accepted audio is spooled independently. No model Rust rebuild is needed. Rolling five-second sessions avoid the 20-second forced-cut path; a short streaming retry is used on active blank sections. Server raw audio is temporary. Browser tab capture is local user-selected audio, not a server URL download.
+
+### Optional mixed-language correction
+
+Set `review_model_id` to the ID of an installed multilingual Whisper model (for example `small`) and `review: true` in the start message. TinyASR remains the primary real-time engine. Unavailable, non-Whisper, or incompatible correction models are rejected before ready; no download occurs from this API. The correction model is pinned by lease until all review work completes. The selected runtime must implement faster-whisper's multilingual sequential transcription parameter. No API key to an external inference provider is needed.
+
+Ready/language/completed and history contain `review_model_id`, `review_model_name`, `review_model_artifact`, `review_model_revision`, and `review_provider_name` alongside primary model provenance. Progress/completed/history include `multilingual_sections` (sections actually changed by Whisper) and `multilingual_failures`. These are operational counters, not accuracy scores. On failure native text is retained. Native-only correction remains the default. Auto native language detection still selects one language for the whole session.
+
+## SonicDeck 1.9.0 — pause/resume and linked continuation
+
+After ready, send {"type":"pause"} only after flushing the final pre-pause PCM packet.
+Server responds with {"type":"paused","received_seconds":...}. Do not send binary
+audio while paused; doing so terminates the capture as a protocol error. Send
+{"type":"resume"}, wait for {"type":"resumed"}, then resume PCM. Commands are
+idempotent. Stop is valid while paused. No synthetic silence is added; timestamps
+refer to accepted audio, not wall time. The existing recording wall-clock limit
+continues to apply during a pause. Completed review cores can catch up; a partial
+core is finalized by stop or continues on resume.
+
+To begin a new capture linked to an old saved live transcript, include
+`continuation_of` with that transcript ID in start (admin key required). New
+session ID and model provenance remain independent; old text is not overwritten.
+The additive history table stores the parent relationship; deletion of an old
+parent preserves the child and nulls the link. GET /api/v1/transcriptions/{id}/chain
+returns up to 50 parts in chronological order (admin). UI combines text for
+copy/TXT, exports JSON with per-part provenance, and word-timing view refers to
+the current part. For unsaved history, start a new recording instead.
+
+Hybrid reviewer is attempted first; confident candidate words are reconciled
+against the draft and native re-review is reserved for an unusable/error result.
+Whisper conflicting substitutions require confidence >=0.85 (heuristic); insertion
+threshold remains 0.72. The native draft lane remains independent.

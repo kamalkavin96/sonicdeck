@@ -1,21 +1,19 @@
-"""Short-window live ASR. Every accepted byte is scheduled independently of VAD.
-No long-lived native stream or overlapping native decode jobs within one session.
-"""
+"""Immediate native drafts with bounded rolling sessions and deferred correction."""
 import asyncio, logging, tempfile, time, math
 import numpy as np
 from .recognition import word_text
+from .quality import fuse, dedup, token
 
 log=logging.getLogger(__name__)
 RATE=32000  # 16 kHz, mono s16le bytes/sec
 WINDOW=5
-CONTEXT=1
-PREVIEW=2
+CONTEXT=2
+BATCH=RATE//5  # 200ms, five native 40ms frames
 CORE_BYTES=WINDOW*RATE
 CTX_BYTES=CONTEXT*RATE
 class ReviewSlots:
-    # Retain existing app lifespan compatibility. Each session runs only one
-    # native decoder job at a time; there is no competing review thread.
-    def __init__(self):pass
+    # Bound secondary work across sessions; capture and draft do not acquire it.
+    def __init__(self):self.sem=asyncio.Semaphore(1)
 
 def midpoint(w):return (float(w['start'])+float(w['end']))/2
 def offset_words(words,offset):
@@ -33,7 +31,7 @@ def prefer_draft(draft,corrected):
 class Spool:
     def __init__(self,directory,max_seconds):
         self.writer=tempfile.TemporaryFile(mode='w+b',buffering=0,dir=directory,prefix='sonicdeck-live-')
-        self.size=0;self.limit=int(max_seconds*RATE);self.eof=False;self.changed=asyncio.Event()
+        self.size=0;self.limit=int(max_seconds*RATE);self.eof=False;self.paused=False;self.changed=asyncio.Event()
     def append(self,pcm):
         if self.eof:raise ValueError('Audio already ended')
         if len(pcm)>32000 or len(pcm)%2:raise ValueError('PCM frame must be even bytes and at most 32000 bytes')
@@ -64,21 +62,22 @@ class Spool:
         self.writer.close()
 
 class RollingLive:
-    def __init__(self,models,registry,language,model_id,send,session,directory,max_seconds,slots,protocol=1,review=True):
+    def __init__(self,models,registry,language,model_id,send,session,directory,max_seconds,slots,protocol=1,review=True,reviewer=None,review_meta=None):
         self.models=models;self.registry=registry;self.language=language;self.model_id=model_id
         self.send=send;self.session=session;self.spool=Spool(directory,max_seconds)
-        self.protocol=protocol;self.review=review;self.processed=0;self.reviewed=0
+        self.reviewer=reviewer;self.review_meta=review_meta or {};self.multilingual_sections=0;self.multilingual_failures=0
+        self.protocol=protocol;self.review=review;self.processed=0;self.reviewed=0;self.slots=slots;self.draft_done=False
         self.review_failed=0;self.retained=0;self.gaps=0;self.rescued=0;self.preview_until=0
         self.drafts={};self.provisional={};self.states={};self.end_times={};self.sent={}
         self.resolved_model_id=None;self.lease=None;self.pointer=None
         self.last_progress=0;self.confidence=None;self.fallback=False
     @property
-    def meta(self):return self.registry.provenance(self.resolved_model_id) if self.resolved_model_id else {}
+    def meta(self):return (self.registry.provenance(self.resolved_model_id) if self.resolved_model_id else {}) | self.review_meta
     def progress_data(self):
         return dict(received_seconds=round(self.spool.size/RATE,3),processed_seconds=round(self.processed/RATE,3),
                     reviewed_seconds=round(self.reviewed/RATE,3),review_failed=self.review_failed,retained_segments=self.retained,
                     pending_seconds=round(max(0,self.spool.size-self.processed)/RATE,3),review_enabled=self.review,
-                    recognition_gaps=self.gaps,rescued_segments=self.rescued,preview_seconds=round(self.preview_until/RATE,3))
+                    recognition_gaps=self.gaps,rescued_segments=self.rescued,multilingual_sections=self.multilingual_sections,multilingual_failures=self.multilingual_failures,preview_seconds=round(self.preview_until/RATE,3))
     async def progress(self,force=False):
         now=time.monotonic()
         if not force and now-self.last_progress<.5:return
@@ -86,21 +85,20 @@ class RollingLive:
         await self.send(dict(type='progress',**info))
     def words(self):
         return [w for idx in sorted(self.drafts) for w in self.drafts[idx]]
-    async def publish(self,idx,final=False):
+    async def publish(self,idx,final=False,correction=False):
         words=self.drafts.get(idx,[]);partial=self.provisional.get(idx,[])
         status=self.states.get(idx,'draft');end=self.end_times.get(idx,idx*WINDOW)
         if self.protocol>=2:
             message=dict(type='segment',segment_id=idx,start=idx*WINDOW,end=end,text=word_text(words),
                          partial=word_text(partial),status=status)
-            key=(message['text'],message['partial'],status,end)
+            key=(message['text'],message['partial'],status,end if status!='draft' else None)
             if self.sent.get(idx)!=key:self.sent[idx]=key;await self.send(message)
         else:
             all_words=self.words()
-            await self.send(dict(type='final' if final else 'partial',words=words if final else partial,
-                text=word_text(words if final else partial),transcript=word_text(all_words)))
-            # Legacy consumers expect a replacement event when review is enabled.
-            if final and self.review:
+            if correction:
                 await self.send(dict(type='replace',words=all_words,text=word_text(all_words),transcript=word_text(all_words)))
+            else:
+                await self.send(dict(type='final' if final else 'partial',words=words if final else partial,text=word_text(words if final else partial),transcript=word_text(all_words)))
     def _open(self,lang):
         lease=self.models.lease_resolved(lang,self.model_id)
         p,group=lease.__enter__()
@@ -141,8 +139,8 @@ class RollingLive:
                 elif e['type']=='replace':words=e['words']
             return last_draft if prefer_draft(last_draft,words) else words
         finally:rec.close()
-    async def recognize(self,start,end,context_end,beam,stream=False):
-        a=max(0,start-CTX_BYTES);b=min(context_end,self.spool.size)
+    async def recognize(self,start,end,context_end,beam,stream=False,left=CTX_BYTES):
+        a=max(0,start-left);b=min(context_end,self.spool.size)
         pcm=self.spool.read(a,b)
         # Padding at the beginning gives VAD a moment to initialize. The native
         # decoder pads the tail itself. Offset words back onto the original clock.
@@ -151,58 +149,108 @@ class RollingLive:
         absolute=offset_words(words,(a-pad)/RATE)
         return own(absolute,start/RATE,end/RATE,self.spool.eof and end==self.spool.size)
     async def draft(self):
-        await self.identify()
-        start=0;idx=0
-        while True:
-            previewed=False
-            # Preview only when the next complete core isn't ready. Under load,
-            # skip speculative work, not audio, and prioritize final coverage.
+        """Feed the native streaming decoder immediately; rotate at 5s, not 20s."""
+        rec=None
+        try:
+            await self.identify()
+            start=0;idx=0
             while True:
-                await self.spool.wait(lambda:self.spool.eof or self.spool.size>=start+CORE_BYTES+CTX_BYTES or (not previewed and self.spool.size>=start+PREVIEW*RATE))
-                total=self.spool.size
-                if self.spool.eof or total>=start+CORE_BYTES+CTX_BYTES:break
-                previewed=True;end=min(total,start+PREVIEW*RATE)
+                await self.spool.wait(lambda:self.spool.eof or self.spool.size>start)
+                if self.spool.eof and self.spool.size<=start:break
+                origin=max(0,start-RATE)
+                rec=await asyncio.to_thread(self.models.engine().session,self.pointer,self.language,1,False)
+                commits=[];tail=[]
+                def consume(events):
+                    nonlocal commits,tail
+                    for e in events:
+                        if e['type']=='commit':commits.extend(e['words']);tail=[]
+                        elif e['type']=='replace':commits=list(e['words']);tail=[]
+                        elif e['type']=='partial':tail=e.get('open',[])+e.get('tail',[])
+                def current(end,last=False):
+                    return own(offset_words(commits+tail,origin/RATE),start/RATE,end/RATE,last)
                 try:
-                    draft=await self.recognize(start,end,end,1)
-                    self.provisional[idx]=draft;self.end_times[idx]=end/RATE;self.preview_until=end
-                    if draft:await self.publish(idx)
-                except Exception:
-                    log.warning('Preview decode failed for section %s; final decode still queued',idx,exc_info=True)
-            total=self.spool.size
-            if start>=total and self.spool.eof:break
-            end=min(start+CORE_BYTES,total);b=min(total,end+CTX_BYTES)
-            core=self.spool.read(start,end);level=rms_db(core);draft=self.provisional.get(idx,[])
-            status='reviewed' if self.review else 'final'
-            try:
-                corrected=await self.recognize(start,end,b,4 if self.review else 1)
-                # If a window is acoustically active but returns no words, retry
-                # with a fresh native streaming session (the file VAD can miss
-                # playback or soft speech). Never invent words or skip the core.
-                if not corrected and level>-52:
-                    recovered=await self.recognize(start,end,b,1,True)
-                    if recovered:corrected=recovered;self.rescued+=1
-                # Compare preview with its matching prefix, not the five-second
-                # total. A good later tail must not obscure a missing prefix.
-                prefix=[w for w in corrected if midpoint(w)<start/RATE+PREVIEW]
-                if prefer_draft(draft,prefix):
-                    cut=max((w['end'] for w in draft),default=start/RATE)
-                    corrected=draft+[w for w in corrected if midpoint(w)>cut+.08]
-                    status='retained';self.retained+=1
-            except Exception:
-                log.exception('Window decode failed for section %s',idx)
-                self.review_failed+=1
-                # Retry with a fresh streaming session before declaring a gap.
-                try:corrected=await self.recognize(start,end,b,1,True);self.rescued+=bool(corrected)
-                except Exception:corrected=[]
-                if not corrected and draft:corrected=draft;status='retained';self.retained+=1
-            if not corrected and level>-52:status='unrecognized';self.gaps+=1
-            elif not corrected:status='quiet'
-            self.drafts[idx]=corrected;self.provisional.pop(idx,None);self.states[idx]=status;self.end_times[idx]=end/RATE
-            self.processed=end;self.preview_until=max(self.preview_until,end)
-            if self.review:self.reviewed=end
-            await self.publish(idx,True);await self.progress(True)
-            start=end;idx+=1
-            if self.spool.eof and start>=self.spool.size:break
+                    if origin<start:consume(await asyncio.to_thread(rec.push,self.spool.read(origin,start)))
+                    cursor=start
+                    while cursor<start+CORE_BYTES:
+                        await self.spool.wait(lambda:self.spool.eof or (self.spool.paused and self.spool.size>cursor) or self.spool.size>=min(cursor+BATCH,start+CORE_BYTES))
+                        end=min(self.spool.size,start+CORE_BYTES,cursor+(RATE if self.spool.size-cursor>RATE*2 else BATCH))
+                        if end<=cursor:break
+                        consume(await asyncio.to_thread(rec.push,self.spool.read(cursor,end)))
+                        cursor=end;self.processed=cursor;self.preview_until=cursor;self.spool.changed.set()
+                        visible=current(cursor,self.spool.eof and cursor==self.spool.size)
+                        if visible:
+                            self.provisional[idx]=visible;self.end_times[idx]=cursor/RATE
+                            await self.publish(idx)
+                        await self.progress()
+                    visible=current(cursor,True) or self.provisional.get(idx,[])
+                    consume(await asyncio.to_thread(rec.finish))
+                    finished=current(cursor,True)
+                    # A terminal native pass can drop an already visible tail.
+                    finished=fuse(visible,finished,finished) if visible else finished
+                finally:
+                    await asyncio.to_thread(rec.close);rec=None
+                level=rms_db(self.spool.read(start,cursor))
+                if not self.review:finished=dedup(finished,self.drafts.get(idx-1,[]))
+                self.drafts[idx]=finished;self.provisional.pop(idx,None);self.end_times[idx]=cursor/RATE
+                if self.review:self.states[idx]='pending'
+                elif finished:self.states[idx]='final'
+                elif level>-52:self.states[idx]='unrecognized';self.gaps+=1
+                else:self.states[idx]='quiet'
+                await self.publish(idx,True);self.spool.changed.set();await self.progress(True)
+                start=cursor;idx+=1
+                if self.spool.eof and start>=self.spool.size:break
+        finally:
+            if rec:await asyncio.to_thread(rec.close)
+            self.draft_done=True;self.spool.changed.set()
+    async def review_audio(self):
+        """Correct only finished sections; native handles are independent."""
+        if not self.review:return
+        idx=0
+        while True:
+            await self.spool.wait(lambda:idx in self.drafts or self.draft_done)
+            if idx not in self.drafts:break
+            start=idx*CORE_BYTES;end=round(self.end_times[idx]*RATE)
+            # Let live audio get ahead by two seconds of context, then review.
+            # Skip starting another correction if the live decoder is backed up.
+            while True:
+                await self.spool.wait(lambda:self.draft_done or ((self.spool.size>=end+CTX_BYTES or self.spool.paused) and self.spool.size-self.processed<=RATE//2))
+                async with self.slots.sem:
+                    if not self.draft_done and self.spool.size-self.processed>RATE//2:continue
+                    level=rms_db(self.spool.read(start,end));draft=list(self.drafts[idx]);status='reviewed'
+                    corrected=draft;used_mixed=False
+                    if self.reviewer and level>-52:
+                        try:
+                            a=max(0,start-CTX_BYTES);b=min(self.spool.size,end+CTX_BYTES)
+                            mixed=await asyncio.to_thread(self.reviewer,self.spool.read(a,b))
+                            mixed=own(offset_words(mixed,a/RATE),start/RATE,end/RATE,self.spool.eof and end==self.spool.size)
+                            from .quality import confident
+                            if any(confident(w) for w in mixed):
+                                updated=fuse(draft,mixed,multilingual=True)
+                                if updated!=draft:self.multilingual_sections+=1
+                                corrected=updated;used_mixed=True
+                        except Exception:
+                            log.exception('Multilingual correction failed; falling back to native')
+                            self.multilingual_failures+=1
+                    if not used_mixed:
+                        try:
+                            candidate=await self.recognize(start,end,min(self.spool.size,end+CTX_BYTES),4)
+                            confirm=[]
+                            if draft and candidate and [token(w) for w in draft]!=[token(w) for w in candidate]:
+                                confirm=await self.recognize(start,end,min(self.spool.size,end+CTX_BYTES),4,left=RATE)
+                            corrected=fuse(draft,candidate,confirm)
+                            if not corrected and level>-52:
+                                recovered=await self.recognize(start,end,min(self.spool.size,end+CTX_BYTES),1,True)
+                                if recovered:corrected=recovered;self.rescued+=1
+                            if draft and corrected==draft and [token(w) for w in candidate]!=[token(w) for w in draft]:
+                                status='retained';self.retained+=1
+                        except Exception:
+                            log.exception('Review failed for section %s; retaining the live draft',idx)
+                            self.review_failed+=1;corrected=draft;status='retained';self.retained+=1
+                    if not corrected and level>-52:status='unrecognized';self.gaps+=1
+                    elif not corrected:status='quiet'
+                    self.drafts[idx]=dedup(corrected,self.drafts.get(idx-1,[]));self.states[idx]=status;self.reviewed=end
+                    break
+            await self.publish(idx,True,True);await self.progress(True);idx+=1
     async def reconcile(self):pass
     async def close(self):
         if self.lease:await asyncio.to_thread(self.lease.__exit__,None,None,None)

@@ -67,7 +67,7 @@ class Providers:
             except ValueError: p=self.root/id; self.errors[id]='Unsafe model path; check local installation'
             try:size=sum(f.stat().st_size for f in p.iterdir() if f.is_file()) if installed else 0
             except OSError:size=0
-            out.append(dict(id=id,name=m['name'],provider=pmap[m['provider']]['name'],repository=m['repository'],installed=installed,loaded=id in self.loaded,active=self.refs.get(id,0),disk_bytes=size,operation=self.operations.get(id),error=self.errors.get(id),runtime_available=self.supported(),mode='file',languages=m['languages'],language_status=m['language_status']))
+            out.append(dict(id=id,name=m['name'],provider=pmap[m['provider']]['name'],repository=m['repository'],installed=installed,loaded=id in self.loaded,active=self.refs.get(id,0),disk_bytes=size,operation=self.operations.get(id),error=self.errors.get(id),runtime_available=self.supported(),mode='file+review',languages=m['languages'],language_status=m['language_status']))
         return out
     def discovery(self):
         pmap={p['id']:p for p in self.registry.view()['providers']}
@@ -137,3 +137,28 @@ class Providers:
                     for w in segment.words:words.append(dict(text=w.word,start=float(w.start),end=float(w.end),join=not w.word.startswith(' ')))
                 elif segment.text:words.append(dict(text=segment.text,start=float(segment.start),end=float(segment.end)))
             return info.language,float(info.language_probability),words
+
+    @contextmanager
+    def mixed_reviewer(self,id):
+        """Explicitly selected, installed multilingual Whisper. Pin the lease for
+        the entire live session. No network/model install from WebSocket."""
+        if not self.installed(id):raise ValueError('Download the multilingual Whisper model in Models first')
+        self.require()
+        with self.lease(id) as model:
+            import inspect
+            if not {'en','ta'}.issubset(set(model.supported_languages)):
+                raise ValueError('Choose a multilingual Whisper model supporting Tamil and English')
+            if 'multilingual' not in inspect.signature(model.transcribe).parameters:
+                raise ValueError('Update the faster-whisper runtime to a multilingual-capable version')
+            def decode(pcm):
+                audio=np.frombuffer(pcm,dtype='<i2').astype(np.float32)/32768.0
+                segments,_=model.transcribe(audio,language=None,task='transcribe',multilingual=True,
+                    beam_size=5,word_timestamps=True,vad_filter=False,condition_on_previous_text=False,
+                    temperature=0,compression_ratio_threshold=2.4,log_prob_threshold=-1.0,no_speech_threshold=.6)
+                words=[]
+                for segment in segments:
+                    if segment.avg_logprob < -1.0 or segment.compression_ratio>2.4 or segment.no_speech_prob>.6:continue
+                    for w in segment.words or []:
+                        words.append(dict(text=w.word,start=float(w.start),end=float(w.end),probability=float(w.probability),join=not w.word.startswith(' ')))
+                return words
+            yield decode

@@ -6,8 +6,8 @@ from . import config as c
 def now(): return datetime.now(timezone.utc).isoformat()
 def digest(key): return hashlib.sha256(key.encode()).hexdigest()
 # Snapshot of executed model, not a foreign key to the mutable model registry.
-PROVENANCE='p.provider,p.provider_id,p.provider_name,p.model_id,p.model_name,p.model_artifact,p.model_revision,p.audio_profile,l.capture_complete,l.finish_reason,l.received_seconds,l.processed_seconds,l.reviewed_seconds,l.review_failed,l.retained_segments,l.review_enabled'
-FROM_HISTORY=' FROM transcripts LEFT JOIN transcript_provenance p ON p.transcript_id=transcripts.id LEFT JOIN transcript_live_metrics l ON l.transcript_id=transcripts.id'
+PROVENANCE='p.provider,p.provider_id,p.provider_name,p.model_id,p.model_name,p.model_artifact,p.model_revision,p.audio_profile,l.capture_complete,l.finish_reason,l.received_seconds,l.processed_seconds,l.reviewed_seconds,l.review_failed,l.retained_segments,l.review_enabled,r.review_model_id,r.review_model_name,r.review_model_artifact,r.review_model_revision,r.review_provider_name,r.multilingual_sections,r.multilingual_failures,t.parent_id AS continuation_of'
+FROM_HISTORY=' FROM transcripts LEFT JOIN transcript_provenance p ON p.transcript_id=transcripts.id LEFT JOIN transcript_live_metrics l ON l.transcript_id=transcripts.id LEFT JOIN transcript_correction r ON r.transcript_id=transcripts.id LEFT JOIN transcript_continuation t ON t.transcript_id=transcripts.id'
 
 def history_row(row):
     item=dict(row)
@@ -39,6 +39,8 @@ class Store:
             self.sql(db,'CREATE TABLE IF NOT EXISTS transcripts (id TEXT PRIMARY KEY, created TEXT NOT NULL, language TEXT NOT NULL, source TEXT NOT NULL, seconds REAL NOT NULL, text TEXT NOT NULL, words TEXT NOT NULL)')
             self.sql(db,'CREATE TABLE IF NOT EXISTS transcript_provenance (transcript_id TEXT PRIMARY KEY REFERENCES transcripts(id) ON DELETE CASCADE,provider TEXT,provider_id TEXT,provider_name TEXT,model_id TEXT,model_name TEXT,model_artifact TEXT,model_revision TEXT,audio_profile TEXT)')
             self.sql(db,'CREATE TABLE IF NOT EXISTS transcript_live_metrics (transcript_id TEXT PRIMARY KEY REFERENCES transcripts(id) ON DELETE CASCADE,capture_complete BOOLEAN NOT NULL,finish_reason TEXT NOT NULL,received_seconds DOUBLE PRECISION NOT NULL,processed_seconds DOUBLE PRECISION NOT NULL,reviewed_seconds DOUBLE PRECISION NOT NULL,review_failed INTEGER NOT NULL,retained_segments INTEGER NOT NULL,review_enabled BOOLEAN NOT NULL)')
+            self.sql(db,'CREATE TABLE IF NOT EXISTS transcript_correction (transcript_id TEXT PRIMARY KEY REFERENCES transcripts(id) ON DELETE CASCADE,review_model_id TEXT NOT NULL,review_model_name TEXT,review_model_artifact TEXT,review_model_revision TEXT,review_provider_name TEXT,multilingual_sections INTEGER NOT NULL,multilingual_failures INTEGER NOT NULL)')
+            self.sql(db,'CREATE TABLE IF NOT EXISTS transcript_continuation (transcript_id TEXT PRIMARY KEY REFERENCES transcripts(id) ON DELETE CASCADE,parent_id TEXT REFERENCES transcripts(id) ON DELETE SET NULL)')
             self.sql(db,'CREATE INDEX IF NOT EXISTS idx_transcript_provenance_model ON transcript_provenance(model_id)')
             self.sql(db,'CREATE INDEX IF NOT EXISTS idx_transcripts_created_id ON transcripts (created DESC, id DESC)')
             self.sql(db,'CREATE INDEX IF NOT EXISTS idx_transcripts_lang_created ON transcripts (language, created DESC, id DESC)')
@@ -85,6 +87,18 @@ class Store:
                 self.sql(db,'INSERT INTO transcript_provenance VALUES (?,?,?,?,?,?,?,?,?)',(item['id'],*[item.get(k) for k in ('provider','provider_id','provider_name','model_id','model_name','model_artifact','model_revision','audio_profile')]))
             if 'capture_complete' in item:
                 self.sql(db,'INSERT INTO transcript_live_metrics VALUES (?,?,?,?,?,?,?,?,?)',(item['id'],*[item[k] for k in ('capture_complete','finish_reason','received_seconds','processed_seconds','reviewed_seconds','review_failed','retained_segments','review_enabled')]))
+            if item.get('review_model_id'):
+                self.sql(db,'INSERT INTO transcript_correction VALUES (?,?,?,?,?,?,?,?)',(item['id'],*[item.get(k) for k in ('review_model_id','review_model_name','review_model_artifact','review_model_revision','review_provider_name')],item.get('multilingual_sections',0),item.get('multilingual_failures',0)))
+            if item.get('continuation_of'):
+                # Parent could have been removed during a recording: keep the new transcript.
+                self.sql(db,'INSERT INTO transcript_continuation (transcript_id,parent_id) SELECT ?,id FROM transcripts WHERE id=?',(item['id'],item['continuation_of']))
+    def chain(self,id):
+        result=[];seen=set()
+        while id and id not in seen and len(result)<50:
+            seen.add(id);item=self.get(id)
+            if not item:break
+            result.append(item);id=item.get('continuation_of')
+        return list(reversed(result))
     def history(self):
         with self.conn() as db: return [history_row(r) for r in self.sql(db,'SELECT id,created,language,source,seconds,text,'+PROVENANCE+FROM_HISTORY+' ORDER BY created DESC LIMIT 200')]
     def history_page(self,limit=50,cursor=None,search='',language='',source='',model_id=''):
@@ -93,11 +107,11 @@ class Store:
         if search:
             escaped=search.lower().replace('!','!!').replace('%','!%').replace('_','!_')
             pattern='%'+escaped+'%'
-            where.append("(LOWER(text) LIKE ? ESCAPE '!' OR LOWER(language) LIKE ? ESCAPE '!' OR LOWER(id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.model_name,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.provider_name,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.model_id,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.model_artifact,'')) LIKE ? ESCAPE '!')")
-            args.extend([pattern]*7)
+            where.append("(LOWER(text) LIKE ? ESCAPE '!' OR LOWER(language) LIKE ? ESCAPE '!' OR LOWER(id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.model_name,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.provider_name,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.model_id,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.model_artifact,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(r.review_model_name,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(r.review_model_artifact,'')) LIKE ? ESCAPE '!')")
+            args.extend([pattern]*9)
         if language: where.append('language=?'); args.append(language)
         if source: where.append('source=?'); args.append(source)
-        if model_id: where.append('p.model_id=?'); args.append(model_id)
+        if model_id: where.append('(p.model_id=? OR r.review_model_id=?)'); args.extend([model_id,model_id])
         base=' WHERE '+' AND '.join(where) if where else ''
         with self.conn() as db:
             if not cursor:

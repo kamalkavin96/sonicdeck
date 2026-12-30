@@ -33,3 +33,18 @@ for(const rate of [16000,44100,48000]){
  assert.ok(pcm.slice(1600).every(v=>v===0));
  console.log('Stereo downmix and missing-channel timeline checks passed');
 }
+// Paused input must not be sent; the partial packet before pause is preserved.
+{
+ let C;const messages=[];
+ class AudioWorkletProcessor{constructor(){this.port={postMessage:(data)=>messages.push(data)}}}
+ vm.runInNewContext(code,{AudioWorkletProcessor,sampleRate:16000,registerProcessor:(_,klass)=>C=klass});
+ const p=new C();p.process([[new Float32Array(320).fill(.5)]]);
+ p.port.onmessage({data:'pause'});assert.equal(messages.pop(),'paused');
+ p.process([[new Float32Array(1600).fill(.9)]]);
+ p.port.onmessage({data:'resume'});assert.equal(messages.pop(),'resumed');
+ p.process([[new Float32Array(320).fill(-.5)]]);
+ p.port.onmessage({data:'flush'});assert.equal(messages.pop(),'flushed');
+ const pcm=messages.flatMap(b=>Array.from(new Int16Array(b)));
+ assert.equal(pcm.length,640);assert.ok(pcm.slice(0,320).every(v=>v===16383));assert.ok(pcm.slice(320).every(v=>v===-16384));
+ console.log('Pause/resume: pre-pause samples preserved, paused input excluded, resumed samples appended');
+}

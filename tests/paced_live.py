@@ -14,7 +14,7 @@ async def main():
     async with httpx.AsyncClient(base_url=BASE,headers=HEAD,trust_env=False,timeout=120) as h,websockets.connect(WS,additional_headers=HEAD,proxy=None,max_size=16*1024*1024) as ws:
         await ws.send(json.dumps(dict(type='start',language='en',model_id='en',protocol=2,review=True)))
         ready=json.loads(await ws.recv());assert ready['type']=='ready' and ready['segment_seconds']==5
-        start=time.monotonic();live={};drafts={};limits=[]
+        start=time.monotonic();live={};drafts={};limits=[];updates=[];pending=set()
         async def send():
             for i in range(0,len(pcm),3200):
                 await asyncio.sleep(max(0,start+i/32000-time.monotonic()))
@@ -26,7 +26,10 @@ async def main():
                 if e['type']=='error':raise AssertionError(e)
                 if e['type']=='segment':
                     t=time.monotonic()-start
-                    if e['status']=='draft' and e['partial']:drafts[e['segment_id']]=t
+                    if e['status']=='draft' and e['partial']:
+                        drafts.setdefault(e['segment_id'],t)
+                        updates.append((t,e['segment_id'],e['partial']))
+                    elif e['status']=='pending':pending.add(e['segment_id'])
                     elif e['status']!='draft':
                         live[e['segment_id']]=(t,e)
                         print(f"{e['start']:4.0f}–{e['end']:4.0f}s output at {t:5.1f}s: {e['status']}: {e['text'][:70]}",flush=True)
@@ -39,7 +42,11 @@ async def main():
         for i in range(4,8):
             t,e=live[i];assert e['text'] and t<e['end']+12,(t,e)
         assert sum(bool(e['text']) for _,e in live.values())>=11
-        assert len(drafts)>=3,drafts
+        assert len(drafts)>=10,drafts
+        assert min(drafts.values())<2.0,drafts
+        assert all(drafts[i]<i*5+3.0 for i in range(4,8)),drafts
+        assert len(pending)==12,pending
+        print('First text:',round(min(drafts.values()),2),'seconds; live update count:',len(updates),'first updates 20–40s:',{i:round(drafts[i],2) for i in range(4,8)},flush=True)
         assert item['words'][-1]['end']>55
         saved=(await h.get('/api/v1/transcriptions/'+item['id'])).json()
         assert saved['capture_complete'] and saved['model_artifact']=='en-ru-uk.tzf'
